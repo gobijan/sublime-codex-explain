@@ -54,6 +54,11 @@ def _from_utf8_bytes(data):
     return data.decode("utf-8", "replace")
 
 
+def _toml_string(value):
+    value = str(value)
+    return '"{}"'.format(value.replace("\\", "\\\\").replace('"', '\\"'))
+
+
 def _shorten(text, max_chars):
     if max_chars <= 0 or len(text) <= max_chars:
         return text
@@ -66,6 +71,16 @@ def _window_key(window):
 
 def _view_key(view):
     return view.id() if view else 0
+
+
+def _window_by_id(window_id):
+    if not window_id:
+        return None
+    window_id = _safe_int(window_id, 0)
+    for window in sublime.windows():
+        if window.id() == window_id:
+            return window
+    return None
 
 
 def _display_mode(settings):
@@ -616,20 +631,49 @@ def _html_card(title, body, subtitle="", state="answer", doc_links=None):
     )
 
 
-def _sheet_actions():
+def _subl_command_href(command, args=None):
+    href = "subl:{}".format(command)
+    if args:
+        href = "{} {}".format(href, sublime.encode_value(args))
+    return html.escape(href, quote=True)
+
+
+def _sheet_action_args(window=None, view=None, session=None):
+    args = {}
+    window_id = session.get("window_id") if session else _window_key(window)
+    source_view_id = session.get("source_view_id") if session else _view_key(view)
+
+    if window_id:
+        args["window_id"] = window_id
+    if source_view_id:
+        args["source_view_id"] = source_view_id
+
+    return args
+
+
+def _sheet_actions(action_args=None):
+    action_args = action_args or {}
+    follow_up_href = _subl_command_href("codex_explain_sheet_follow_up", action_args)
+    copy_href = _subl_command_href("codex_explain_sheet_copy", action_args)
+    focus_source_href = _subl_command_href("codex_explain_sheet_focus_source", action_args)
+
     return """<div class="actions">
-    <a href="subl:codex_explain_follow_up">Ask follow-up </a><span class="sep">| </span>
-    <a href="subl:codex_explain_copy">Copy latest </a><span class="sep">| </span>
-    <a href="subl:codex_explain_focus_source">Back to code</a>
-</div>"""
+    <a href="{follow_up_href}">Ask follow-up </a><span class="sep">| </span>
+    <a href="{copy_href}">Copy latest </a><span class="sep">| </span>
+    <a href="{focus_source_href}">Back to code</a>
+</div>""".format(
+        follow_up_href=follow_up_href,
+        copy_href=copy_href,
+        focus_source_href=focus_source_href,
+    )
 
 
-def _sheet_html(title, body, subtitle="", state="answer", include_actions=True, doc_links=None):
+def _sheet_html(title, body, subtitle="", state="answer", include_actions=True, doc_links=None, action_args=None):
     safe_title = html.escape(title or "Codex Explain")
     safe_subtitle = html.escape(subtitle or "")
     safe_body = html.escape(body or "")
     state_class = html.escape(state or "answer")
-    actions = _sheet_actions() if include_actions else ""
+    actions = _sheet_actions(action_args) if include_actions else ""
     docs = _docs_html(doc_links or [])
 
     return """<body id="codex-explain-sheet">
@@ -752,7 +796,14 @@ def _sheet_html_for_session(session):
         session.get("file_name") or "unsaved file",
         session.get("selection_summary") or "selection",
     )
-    return _sheet_html("Codex Explain", body, subtitle=subtitle, state="answer", doc_links=session.get("doc_links") or [])
+    return _sheet_html(
+        "Codex Explain",
+        body,
+        subtitle=subtitle,
+        state="answer",
+        doc_links=session.get("doc_links") or [],
+        action_args=_sheet_action_args(session=session),
+    )
 
 
 def _sheet_name(session=None):
@@ -839,7 +890,19 @@ def _show_sheet_content(view, title, body, subtitle="", state="answer", doc_link
     if not window:
         return
     focus = bool(_settings().get("focus_sheet", True))
-    _show_html_sheet(window, "Codex Explain", _sheet_html(title, body, subtitle, state, doc_links=doc_links), focus=focus)
+    _show_html_sheet(
+        window,
+        "Codex Explain",
+        _sheet_html(
+            title,
+            body,
+            subtitle,
+            state,
+            doc_links=doc_links,
+            action_args=_sheet_action_args(window, view),
+        ),
+        focus=focus,
+    )
 
 
 def _show_sheet_session(view, session):
@@ -1000,6 +1063,10 @@ def _codex_command(settings, codex_binary, root):
     if profile:
         cmd.extend(["--profile", profile])
 
+    reasoning_effort = settings.get("model_reasoning_effort", "medium")
+    if reasoning_effort:
+        cmd.extend(["-c", "model_reasoning_effort={}".format(_toml_string(reasoning_effort))])
+
     extra_args = settings.get("codex_extra_args", [])
     if isinstance(extra_args, list):
         cmd.extend(extra_args)
@@ -1048,6 +1115,7 @@ def _record_session(view, root, prompt, result, region, selection_summary, previ
 
     view_id = _view_key(view)
     session["source_view_id"] = view_id
+    session["window_id"] = _window_key(view.window())
     _LAST_EXPLANATIONS[view_id] = session
     if view.window():
         _LAST_VIEW_BY_WINDOW[_window_key(view.window())] = view_id
@@ -1332,6 +1400,48 @@ class CodexCancelExplainCommand(sublime_plugin.WindowCommand):
         process.terminate()
         _append_panel(self.window, "\nCancelled.\n")
         sublime.status_message("Codex explanation cancelled.")
+
+
+def _sheet_window(window_id):
+    window = _window_by_id(window_id) or sublime.active_window()
+    if not window:
+        sublime.status_message("Codex Explain: no active window.")
+    return window
+
+
+class CodexExplainSheetFollowUpCommand(sublime_plugin.ApplicationCommand):
+    def run(self, window_id=None, source_view_id=None):
+        window = _sheet_window(window_id)
+        if not window:
+            return
+        view, session = _session_for_window(window, source_view_id)
+        if not view or not session:
+            sublime.status_message("Codex Explain: run an explanation first.")
+            return
+        _open_follow_up_input(window, view)
+
+
+class CodexExplainSheetCopyCommand(sublime_plugin.ApplicationCommand):
+    def run(self, window_id=None, source_view_id=None):
+        window = _sheet_window(window_id)
+        if not window:
+            return
+        _, session = _session_for_window(window, source_view_id)
+        if not session:
+            sublime.status_message("Codex Explain: nothing to copy.")
+            return
+        sublime.set_clipboard(session.get("last_answer") or "")
+        sublime.status_message("Codex Explain: answer copied.")
+
+
+class CodexExplainSheetFocusSourceCommand(sublime_plugin.ApplicationCommand):
+    def run(self, window_id=None, source_view_id=None):
+        window = _sheet_window(window_id)
+        if not window:
+            return
+        view = _source_view_for_window(window, source_view_id)
+        if view:
+            window.focus_view(view)
 
 
 class CodexExplainFollowUpCommand(sublime_plugin.WindowCommand):

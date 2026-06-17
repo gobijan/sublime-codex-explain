@@ -2,6 +2,8 @@
 
 Small Sublime Text package that explains the selected code with the local Codex CLI.
 
+![Codex Explain showing a Sublime Text split with code on the left and the generated explanation on the right](assets/codex-explain-demo.png)
+
 ## What it does
 
 - Adds `Codex: Explain Selection` to the Command Palette, context menu, and Tools menu.
@@ -78,6 +80,7 @@ Important settings:
 - `codex_binary`: path or command name for Codex. Default: `codex`.
 - `codex_path_hints`: fallback binary paths for GUI-launched Sublime Text.
 - `model`: optional Codex model override.
+- `model_reasoning_effort`: Codex reasoning effort for quick explanations. Default: `medium`; set to `""` to inherit your global Codex config.
 - `profile`: optional Codex profile override.
 - `approval_policy`: Codex approval behavior. Default: `never`; set to `""` to omit the flag.
 - `debug`: print `Codex Explain: ...` lines to the Sublime console.

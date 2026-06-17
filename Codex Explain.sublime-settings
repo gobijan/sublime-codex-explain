@@ -10,6 +10,7 @@
   ],
 
   "model": "",
+  "model_reasoning_effort": "medium",
   "profile": "",
   "approval_policy": "never",
   "codex_extra_args": [],
