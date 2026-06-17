@@ -815,7 +815,7 @@ def _show_html_sheet(window, name, contents, focus=True):
             sheet.set_name(name)
         except Exception:
             pass
-            sheet.set_contents(contents)
+        sheet.set_contents(contents)
     else:
         sheet = window.new_html_sheet(name, contents, group=_sheet_target_group(window))
         _HTML_SHEETS[key] = sheet
