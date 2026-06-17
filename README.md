@@ -8,7 +8,7 @@ Small Sublime Text package that explains the selected code with the local Codex 
 
 - Adds `Codex: Explain Selection` to the Command Palette, context menu, and Tools menu.
 - Sends the selected code, nearby context, file path, syntax, and project root to `codex exec`.
-- Shows the answer in a stable minihtml sheet by default, with optional popup, inline phantom, or output panel modes.
+- Shows the answer in a stable rendered minihtml sheet by default, with optional popup, inline phantom, or output panel modes.
 - Shows relevant documentation links based on the syntax, file path, selection, and nearby context.
 - Lets you ask follow-up questions about the last explanation for the active view.
 - Runs Codex in a background thread with read-only sandboxing, `--ask-for-approval never`, and `--ephemeral`.
@@ -37,14 +37,14 @@ ln -s /path/to/sublime-codex-explain "$HOME/Library/Application Support/Sublime 
 1. Open a project in Sublime Text.
 2. Select code.
 3. Run `Codex: Explain Selection` from the Command Palette or right-click menu.
-4. Read the result in the `Codex Explain` sheet.
-5. Click `Ask follow-up` in the sheet, or run `Codex: Ask Follow-up`.
+4. Read the rendered `Codex Explain` sheet and use its copy links for answers, sections, or code blocks.
+5. Run `Codex: Ask Follow-up` to continue from the last explanation.
 
 Run `Codex: Cancel Explanation` if a request takes too long.
 Run `Codex: Back to Explained Code` to jump from the sheet back to the source view.
 Run `Codex: Hide Explanation` to dismiss popup or inline phantom modes.
 
-By default, the Codex sheet opens in a right-side split and receives focus. This keeps the source file visible while making the explanation immediately readable. Set `sheet_placement` to `active` if you prefer a normal tab in the current group.
+By default, the Codex sheet opens as a rendered minihtml view in a right-side split and receives focus. This keeps the source file visible, keeps documentation links clickable, and provides command-based copy links for the latest answer, full answer, sections, and code blocks. Minihtml is not a normal selectable text buffer, so arbitrary drag-selection inside the rendered sheet is not supported. Set `sheet_placement` to `active` if you prefer a normal tab in the current group.
 
 Documentation links are generated locally. Rails selections can show Rails Guides/API links such as Active Record Validations, Associations, Query Interface, Routing, Action Controller, and Active Support. Go selections can show `pkg.go.dev` links for detected packages plus the Go standard library, Effective Go, and the language spec. Ruby, JavaScript/TypeScript, Python, and CSS have basic official-doc link detection too.
 
@@ -58,7 +58,7 @@ This plugin is compatible with Sublime Text dev build 4205 and Python 3.14. It a
 
 If the console shows `ModuleNotFoundError: No module named 'tree_sitter_languages'`, that comes from the separate TreeSitter package. Package Control currently reports that `tree-sitter-languages` is not available for Python 3.14, so that traceback is unrelated to Codex Explain.
 
-The plugin now shows a stable `Codex Explain` HTML sheet immediately with `Thinking...`, unless `display_mode` is set to `popup`, `phantom`, or `panel`. If nothing appears, open `View -> Show Console` and run:
+The plugin now shows a stable rendered `Codex Explain` sheet immediately with `Thinking...`, unless `display_mode` is set to `popup`, `phantom`, or `panel`. If nothing appears, open `View -> Show Console` and run:
 
 ```py
 view.run_command("codex_explain_selection")
@@ -68,7 +68,7 @@ Expected signals:
 
 - Console prints `Codex Explain: command invoked`.
 - The sheet, popup, or inline phantom shows `Thinking...` before the CLI call finishes.
-- The output panel still contains the project root and resolved Codex binary; use `Full answer` to open it.
+- The output panel still contains the project root and resolved Codex binary when `show_output_panel` is enabled.
 - If something fails before Codex starts, the traceback appears in the output panel.
 
 ## Settings
@@ -88,8 +88,8 @@ Important settings:
 - `show_relevant_docs`: show locally detected official documentation links. Default: `true`.
 - `max_doc_links`: maximum number of documentation links to show. Default: `10`.
 - `display_mode`: where answers appear. Values: `sheet`, `popup`, `phantom`, or `panel`. Default: `sheet`.
-- `sheet_placement`: where the HTML sheet opens. Values: `right_split` or `active`. Default: `right_split`.
-- `focus_sheet`: focus the HTML sheet when starting/updating an answer. Default: `true`.
+- `sheet_placement`: where the rendered sheet opens. Values: `right_split` or `active`. Default: `right_split`.
+- `focus_sheet`: focus the rendered sheet when starting/updating an answer. Default: `true`.
 - `show_output_panel`: also show the full output panel while using `sheet`, `popup`, or `phantom`.
 - `max_inline_chars`: maximum answer characters shown in popup/phantom before truncating.
 - `popup_max_width` and `popup_max_height`: popup size limits in device-independent pixels.

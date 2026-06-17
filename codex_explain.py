@@ -19,6 +19,8 @@ _RUNNING_PROCESSES = {}
 _CANCELLED_WINDOWS = set()
 _PHANTOMS = {}
 _HTML_SHEETS = {}
+_COPY_CHUNKS = {}
+_COPY_CHUNK_COUNTER = 0
 _LAST_EXPLANATIONS = {}
 _LAST_VIEW_BY_WINDOW = {}
 
@@ -638,6 +640,37 @@ def _subl_command_href(command, args=None):
     return html.escape(href, quote=True)
 
 
+def _reset_copy_chunks(window_id):
+    prefix = "{}:".format(_safe_int(window_id, 0))
+    for chunk_id in list(_COPY_CHUNKS.keys()):
+        if chunk_id.startswith(prefix):
+            _COPY_CHUNKS.pop(chunk_id, None)
+
+
+def _register_copy_chunk(window_id, text):
+    global _COPY_CHUNK_COUNTER
+    _COPY_CHUNK_COUNTER += 1
+    chunk_id = "{}:{}".format(_safe_int(window_id, 0), _COPY_CHUNK_COUNTER)
+    _COPY_CHUNKS[chunk_id] = text or ""
+    return chunk_id
+
+
+def _copy_chunk_link(window_id, label, text, extra_class="", compact=True):
+    if not (text or "").strip():
+        return ""
+
+    href = _subl_command_href("codex_explain_copy_chunk", {
+        "chunk_id": _register_copy_chunk(window_id, text),
+    })
+    classes = "{}{}".format("copy-link" if compact else "", extra_class).strip()
+    class_attr = ' class="{}"'.format(html.escape(classes, quote=True)) if classes else ""
+    return '<a{class_attr} href="{href}">{label}</a>'.format(
+        class_attr=class_attr,
+        href=href,
+        label=html.escape(label),
+    )
+
+
 def _sheet_action_args(window=None, view=None, session=None):
     args = {}
     window_id = session.get("window_id") if session else _window_key(window)
@@ -651,30 +684,218 @@ def _sheet_action_args(window=None, view=None, session=None):
     return args
 
 
-def _sheet_actions(action_args=None):
+def _sheet_actions(action_args=None, copy_text=None):
     action_args = action_args or {}
     follow_up_href = _subl_command_href("codex_explain_sheet_follow_up", action_args)
     copy_href = _subl_command_href("codex_explain_sheet_copy", action_args)
     focus_source_href = _subl_command_href("codex_explain_sheet_focus_source", action_args)
+    window_id = action_args.get("window_id", 0)
+    links = [
+        '<a href="{}">Ask follow-up</a>'.format(follow_up_href),
+        '<a href="{}">Copy latest</a>'.format(copy_href),
+    ]
 
-    return """<div class="actions">
-    <a href="{follow_up_href}">Ask follow-up </a><span class="sep">| </span>
-    <a href="{copy_href}">Copy latest </a><span class="sep">| </span>
-    <a href="{focus_source_href}">Back to code</a>
+    copy_full_link = _copy_chunk_link(window_id, "Copy full answer", copy_text, compact=False)
+    if copy_full_link:
+        links.append(copy_full_link)
+
+    links.append('<a href="{}">Back to code</a>'.format(focus_source_href))
+    return '<div class="actions">{}</div>'.format(' | '.join(links))
+
+
+def _render_emphasis_escaped(text):
+    text = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", text)
+    text = re.sub(r"\*([^*]+)\*", r"<em>\1</em>", text)
+    return text
+
+
+def _render_non_code_inline(text):
+    link_re = re.compile(r"\[([^\]]+)\]\((https?://[^)\s]+)\)")
+    parts = []
+    pos = 0
+
+    for match in link_re.finditer(text):
+        parts.append(_render_emphasis_escaped(html.escape(text[pos:match.start()])))
+        label = _render_emphasis_escaped(html.escape(match.group(1)))
+        url = html.escape(match.group(2), quote=True)
+        parts.append('<a href="{url}">{label}</a>'.format(url=url, label=label))
+        pos = match.end()
+
+    parts.append(_render_emphasis_escaped(html.escape(text[pos:])))
+    return "".join(parts)
+
+
+def _render_inline_markdown(text):
+    parts = []
+    for token in re.split(r"(`[^`\n]+`)", text or ""):
+        if len(token) >= 2 and token.startswith("`") and token.endswith("`"):
+            parts.append("<code>{}</code>".format(html.escape(token[1:-1])))
+        else:
+            parts.append(_render_non_code_inline(token))
+    return "".join(parts)
+
+
+def _markdown_section_map(lines):
+    sections = {}
+    for index, line in enumerate(lines):
+        match = re.match(r"^(#{1,3})\s+(.+?)\s*#*\s*$", line)
+        if not match:
+            continue
+
+        level = len(match.group(1))
+        end = len(lines)
+        for next_index in range(index + 1, len(lines)):
+            next_match = re.match(r"^(#{1,6})\s+(.+?)\s*#*\s*$", lines[next_index])
+            if next_match and len(next_match.group(1)) <= level:
+                end = next_index
+                break
+
+        text = "\n".join(lines[index:end]).strip()
+        if text:
+            sections[index] = text + "\n"
+    return sections
+
+
+def _render_markdown_to_minihtml(markdown, window_id=0):
+    lines = (markdown or "").splitlines()
+    sections = _markdown_section_map(lines)
+    rendered = []
+    paragraph = []
+    list_type = None
+    list_items = []
+    index = 0
+
+    def flush_paragraph():
+        if paragraph:
+            rendered.append("<p>{}</p>".format(_render_inline_markdown(" ".join(paragraph).strip())))
+            paragraph[:] = []
+
+    def flush_list():
+        nonlocal list_type
+        if list_items:
+            if list_type == "ul":
+                items = "".join("<li>{}</li>".format(item) for item in list_items)
+                rendered.append("<ul>{}</ul>".format(items))
+            else:
+                items = "".join(
+                    '<div class="ordered-item">{} {}</div>'.format(html.escape(marker), item)
+                    for marker, item in list_items
+                )
+                rendered.append('<div class="ordered-list">{}</div>'.format(items))
+            list_items[:] = []
+            list_type = None
+
+    while index < len(lines):
+        line = lines[index]
+        stripped = line.strip()
+
+        if not stripped:
+            flush_paragraph()
+            flush_list()
+            index += 1
+            continue
+
+        if stripped.startswith("```"):
+            flush_paragraph()
+            flush_list()
+            language = stripped[3:].strip()
+            index += 1
+            code_lines = []
+            while index < len(lines) and not lines[index].strip().startswith("```"):
+                code_lines.append(lines[index])
+                index += 1
+            if index < len(lines):
+                index += 1
+
+            code_text = "\n".join(code_lines)
+            copy_link = _copy_chunk_link(window_id, "Copy code", code_text, " code-copy")
+            language_label = html.escape(language) if language else "Code"
+            header_separator = " | " if copy_link else ""
+            rendered.append("""<div class="code-block">
+    <div class="code-header">{language_label}{header_separator}{copy_link}</div>
+    <code>{code}</code>
 </div>""".format(
-        follow_up_href=follow_up_href,
-        copy_href=copy_href,
-        focus_source_href=focus_source_href,
-    )
+                language_label=language_label,
+                header_separator=header_separator,
+                copy_link=copy_link,
+                code=html.escape(code_text),
+            ))
+            continue
+
+        heading = re.match(r"^(#{1,6})\s+(.+?)\s*#*\s*$", line)
+        if heading:
+            flush_paragraph()
+            flush_list()
+            level = min(len(heading.group(1)), 6)
+            copy_link = ""
+            if level <= 3:
+                copy_link = _copy_chunk_link(window_id, "Copy section", sections.get(index, ""), " section-copy")
+            rendered.append("<h{level}>{text}</h{level}>".format(
+                level=level,
+                text=_render_inline_markdown(heading.group(2).strip()),
+            ))
+            if copy_link:
+                rendered.append('<div class="section-tools">{}</div>'.format(copy_link))
+            index += 1
+            continue
+
+        unordered = re.match(r"^\s*[-*+]\s+(.+)$", line)
+        ordered = re.match(r"^\s*(\d+[.)])\s+(.+)$", line)
+        if unordered or ordered:
+            flush_paragraph()
+            item_type = "ul" if unordered else "ol"
+            if list_type and list_type != item_type:
+                flush_list()
+            list_type = item_type
+            if unordered:
+                list_items.append(_render_inline_markdown(unordered.group(1).strip()))
+            else:
+                list_items.append((ordered.group(1), _render_inline_markdown(ordered.group(2).strip())))
+            index += 1
+            continue
+
+        flush_list()
+        paragraph.append(stripped)
+        index += 1
+
+    flush_paragraph()
+    flush_list()
+    return "\n".join(rendered) if rendered else "<p></p>"
 
 
-def _sheet_html(title, body, subtitle="", state="answer", include_actions=True, doc_links=None, action_args=None):
+def _sheet_body_for_session(session):
+    parts = [
+        "File: `{}`".format(session.get("file_name") or "unsaved file"),
+        "Selection: `{}`".format(session.get("selection_summary") or ""),
+        "",
+        "## Explanation",
+        "",
+        session.get("initial_answer") or session.get("last_answer") or "",
+    ]
+
+    for index, item in enumerate(session.get("history") or [], 1):
+        parts.extend([
+            "",
+            "## Follow-up {}".format(index),
+            "",
+            "**Question:** {}".format(item.get("question") or ""),
+            "",
+            item.get("answer") or "",
+        ])
+
+    return "\n".join(parts).rstrip() + "\n"
+
+
+def _sheet_html(title, body, subtitle="", state="answer", include_actions=True, doc_links=None, action_args=None, copy_text=None):
     safe_title = html.escape(title or "Codex Explain")
     safe_subtitle = html.escape(subtitle or "")
-    safe_body = html.escape(body or "")
     state_class = html.escape(state or "answer")
-    actions = _sheet_actions(action_args) if include_actions else ""
+    action_args = action_args or {}
+    window_id = action_args.get("window_id", 0)
+    _reset_copy_chunks(window_id)
+    actions = _sheet_actions(action_args, copy_text=copy_text) if include_actions else ""
     docs = _docs_html(doc_links or [])
+    rendered_body = _render_markdown_to_minihtml(body or "", window_id=window_id)
 
     return """<body id="codex-explain-sheet">
 <style>
@@ -707,8 +928,85 @@ def _sheet_html(title, body, subtitle="", state="answer", include_actions=True, 
         color: #6cb6ff;
     }}
     .content {{
-        white-space: pre-wrap;
         margin-top: 0.8rem;
+    }}
+    .content p {{
+        margin: 0 0 0.85rem 0;
+    }}
+    .content h1, .content h2, .content h3, .content h4, .content h5, .content h6 {{
+        margin: 1.1rem 0 0.55rem 0;
+        color: #0969da;
+        font-weight: bold;
+    }}
+    html.dark .content h1, html.dark .content h2, html.dark .content h3, html.dark .content h4, html.dark .content h5, html.dark .content h6 {{
+        color: #6cb6ff;
+    }}
+    .content h1 {{
+        font-size: 1.25rem;
+    }}
+    .content h2 {{
+        font-size: 1.1rem;
+    }}
+    .content h3, .content h4, .content h5, .content h6 {{
+        font-size: 1rem;
+    }}
+    .section-tools {{
+        margin: 0 0 0.75rem 0;
+        color: #59636e;
+        font-size: 0.86rem;
+    }}
+    html.dark .section-tools {{
+        color: #9198a1;
+    }}
+    .content ul, .content ol {{
+        margin-top: 0.25rem;
+        margin-bottom: 0.85rem;
+    }}
+    .content li {{
+        margin-bottom: 0.25rem;
+    }}
+    .ordered-list {{
+        margin: 0.25rem 0 0.85rem 0;
+    }}
+    .ordered-item {{
+        margin-bottom: 0.35rem;
+    }}
+    .content code {{
+        font-family: monospace;
+        background-color: #f6f8fa;
+        color: #24292f;
+        padding: 0.05rem 0.22rem;
+        border-radius: 0.22rem;
+    }}
+    html.dark .content code {{
+        background-color: #161b22;
+        color: #f0f3f6;
+    }}
+    .code-block {{
+        margin: 0.75rem 0 1rem 0;
+        border: 1px solid #d8dee4;
+        border-radius: 0.35rem;
+        background-color: #f6f8fa;
+    }}
+    html.dark .code-block {{
+        border-color: #3d444d;
+        background-color: #161b22;
+    }}
+    .code-header {{
+        padding: 0.35rem 0.55rem;
+        color: #59636e;
+        border-bottom: 1px solid #d8dee4;
+    }}
+    html.dark .code-header {{
+        color: #9198a1;
+        border-bottom-color: #3d444d;
+    }}
+    .code-block code {{
+        display: block;
+        white-space: pre-wrap;
+        padding: 0.7rem 0.8rem;
+        background-color: transparent;
+        border-radius: 0;
     }}
     .loading .content {{
         color: #59636e;
@@ -767,10 +1065,15 @@ def _sheet_html(title, body, subtitle="", state="answer", include_actions=True, 
     a {{
         color: #0969da;
         text-decoration: none;
-        margin-right: 1rem;
     }}
     html.dark a {{
         color: #6cb6ff;
+    }}
+    .actions a {{
+        margin-right: 1rem;
+    }}
+    .copy-link {{
+        font-size: 0.86rem;
     }}
 </style>
 <div class="page {state_class}">
@@ -778,31 +1081,31 @@ def _sheet_html(title, body, subtitle="", state="answer", include_actions=True, 
     <div class="title">{safe_title}</div>
     {actions}
     {docs}
-    <div class="content">{safe_body}</div>
+    <div class="content">{rendered_body}</div>
 </div>
 </body>""".format(
         state_class=state_class,
         safe_title=safe_title,
         safe_subtitle=safe_subtitle,
-        safe_body=safe_body,
+        rendered_body=rendered_body,
         actions=actions,
         docs=docs,
     )
 
 
 def _sheet_html_for_session(session):
-    body = _panel_text(session, include_docs=False)
     subtitle = "{} - {}".format(
         session.get("file_name") or "unsaved file",
         session.get("selection_summary") or "selection",
     )
     return _sheet_html(
         "Codex Explain",
-        body,
+        _sheet_body_for_session(session),
         subtitle=subtitle,
         state="answer",
         doc_links=session.get("doc_links") or [],
         action_args=_sheet_action_args(session=session),
+        copy_text=_panel_text(session),
     )
 
 
@@ -890,6 +1193,7 @@ def _show_sheet_content(view, title, body, subtitle="", state="answer", doc_link
     if not window:
         return
     focus = bool(_settings().get("focus_sheet", True))
+    body = body or ""
     _show_html_sheet(
         window,
         "Codex Explain",
@@ -900,6 +1204,7 @@ def _show_sheet_content(view, title, body, subtitle="", state="answer", doc_link
             state,
             doc_links=doc_links,
             action_args=_sheet_action_args(window, view),
+            copy_text=body if state != "loading" else None,
         ),
         focus=focus,
     )
@@ -1419,6 +1724,17 @@ class CodexExplainSheetFollowUpCommand(sublime_plugin.ApplicationCommand):
             sublime.status_message("Codex Explain: run an explanation first.")
             return
         _open_follow_up_input(window, view)
+
+
+class CodexExplainCopyChunkCommand(sublime_plugin.ApplicationCommand):
+    def run(self, chunk_id=None):
+        text = _COPY_CHUNKS.get(chunk_id or "")
+        if text is None:
+            sublime.status_message("Codex Explain: copy target expired.")
+            return
+
+        sublime.set_clipboard(text)
+        sublime.status_message("Codex Explain: copied.")
 
 
 class CodexExplainSheetCopyCommand(sublime_plugin.ApplicationCommand):
