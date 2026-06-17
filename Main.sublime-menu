@@ -1,0 +1,58 @@
+[
+  {
+    "caption": "Preferences",
+    "id": "preferences",
+    "children": [
+      {
+        "caption": "Package Settings",
+        "id": "package-settings",
+        "children": [
+          {
+            "caption": "Codex Explain",
+            "children": [
+              {
+                "caption": "Settings",
+                "command": "edit_settings",
+                "args": {
+                  "base_file": "${packages}/Codex Explain/Codex Explain.sublime-settings",
+                  "user_file": "${packages}/User/Codex Explain.sublime-settings",
+                  "default": "{\n\t$0\n}\n"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "caption": "Tools",
+    "id": "tools",
+    "children": [
+      {
+        "caption": "Codex: Explain Selection",
+        "command": "codex_explain_selection"
+      },
+      {
+        "caption": "Codex: Ask Follow-up",
+        "command": "codex_explain_follow_up"
+      },
+      {
+        "caption": "Codex: Copy Latest Answer",
+        "command": "codex_explain_copy"
+      },
+      {
+        "caption": "Codex: Back to Explained Code",
+        "command": "codex_explain_focus_source"
+      },
+      {
+        "caption": "Codex: Hide Explanation",
+        "command": "codex_explain_hide"
+      },
+      {
+        "caption": "Codex: Cancel Explanation",
+        "command": "codex_cancel_explain"
+      }
+    ]
+  }
+]

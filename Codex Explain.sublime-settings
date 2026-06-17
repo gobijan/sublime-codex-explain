@@ -1,0 +1,32 @@
+{
+  "codex_binary": "codex",
+  "codex_path_hints": [
+    "/opt/homebrew/bin/codex",
+    "/usr/local/bin/codex"
+  ],
+  "extra_path": [
+    "/opt/homebrew/bin",
+    "/usr/local/bin"
+  ],
+
+  "model": "",
+  "profile": "",
+  "approval_policy": "never",
+  "codex_extra_args": [],
+  "debug": true,
+
+  "response_language": "English",
+  "show_relevant_docs": true,
+  "max_doc_links": 10,
+  "display_mode": "sheet",
+  "sheet_placement": "right_split",
+  "focus_sheet": true,
+  "show_output_panel": false,
+  "max_inline_chars": 5000,
+  "popup_max_width": 760,
+  "popup_max_height": 560,
+  "max_selection_chars": 20000,
+  "max_context_chars": 30000,
+  "context_lines": 80,
+  "timeout_seconds": 180
+}

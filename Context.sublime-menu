@@ -1,0 +1,18 @@
+[
+  {
+    "caption": "Codex: Explain Selection",
+    "command": "codex_explain_selection"
+  },
+  {
+    "caption": "Codex: Ask Follow-up",
+    "command": "codex_explain_follow_up"
+  },
+  {
+    "caption": "Codex: Copy Latest Answer",
+    "command": "codex_explain_copy"
+  },
+  {
+    "caption": "Codex: Hide Explanation",
+    "command": "codex_explain_hide"
+  }
+]
